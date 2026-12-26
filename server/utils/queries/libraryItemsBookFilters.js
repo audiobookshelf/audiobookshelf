@@ -365,8 +365,10 @@ module.exports = {
     if (useCountCache) {
       const countCacheKey = stringifySequelizeQuery(findOptions)
       Logger.debug(`[LibraryItemsBookFilters] countCacheKey: ${countCacheKey}`)
-      if (!countCache.has(countCacheKey)) {
-        const count = await model.count(findOptions)
+      // Keep the count in a local variable. The shared cache can be cleared while the rows are loading (e.g. a book is added during a scan)
+      let count = countCache.get(countCacheKey)
+      if (count === undefined) {
+        count = await model.count(findOptions)
         countCache.set(countCacheKey, count)
       }
 
@@ -375,7 +377,7 @@ module.exports = {
 
       const rows = await model.findAll(findOptions)
 
-      return { rows, count: countCache.get(countCacheKey) }
+      return { rows, count }
     }
 
     findOptions.limit = limit || null
