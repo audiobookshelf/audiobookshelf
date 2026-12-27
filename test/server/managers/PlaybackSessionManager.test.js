@@ -229,4 +229,115 @@ describe('PlaybackSessionManager LWW progress sync', () => {
     const afterFuture = await Database.mediaProgressModel.findOne({ where: { userId: user.id, mediaItemId: book.id } })
     expect(afterFuture.extraData.audioUpdatedAt).to.be.at.most(Date.now())
   })
+
+  it('re-accepts an implicit-timestamp session once active playback passes the saved position', async () => {
+    const now = Date.now()
+    await Database.mediaProgressModel.create({
+      userId: user.id,
+      mediaItemId: book.id,
+      mediaItemType: 'book',
+      duration: 1000,
+      currentTime: 400,
+      isFinished: false,
+      extraData: { libraryItemId: libraryItem.id, progress: 0.4, audioUpdatedAt: now - 1000 }
+    })
+
+    const manager = makeManager()
+    const session = makeSession(now - 10000, 100)
+    manager.sessions.push(session)
+
+    // Still behind 400 -> rejected
+    await manager.syncSession(user, session, { currentTime: 110, timeListened: 10, duration: 1000 })
+    let stored = await Database.mediaProgressModel.findOne({ where: { userId: user.id, mediaItemId: book.id } })
+    expect(stored.currentTime).to.equal(400)
+    expect(SocketAuthority.clientEmitter.calledWith(user.id, 'user_item_progress_updated')).to.be.false
+
+    // Active playback passes 400 -> recovered, and subsequent ticks + close persist
+    await manager.syncSession(user, session, { currentTime: 450, timeListened: 10, duration: 1000 })
+    await manager.syncSession(user, session, { currentTime: 455, timeListened: 5, duration: 1000 })
+    await manager.syncSession(user, session, { currentTime: 460, timeListened: 5, duration: 1000 })
+    await manager.closeSession(user, session, { currentTime: 465, timeListened: 5, duration: 1000 })
+
+    stored = await Database.mediaProgressModel.findOne({ where: { userId: user.id, mediaItemId: book.id } })
+    expect(stored.currentTime).to.equal(465)
+    expect(SocketAuthority.clientEmitter.calledWith(user.id, 'user_item_progress_updated')).to.be.true
+  })
+
+  it('does not recover a stale session over a finished item', async () => {
+    const now = Date.now()
+    await Database.mediaProgressModel.create({
+      userId: user.id,
+      mediaItemId: book.id,
+      mediaItemType: 'book',
+      duration: 1000,
+      currentTime: 100,
+      isFinished: true,
+      finishedAt: new Date(now - 1000),
+      extraData: { libraryItemId: libraryItem.id, progress: 1, audioUpdatedAt: now - 1000 }
+    })
+
+    const manager = makeManager()
+    const session = makeSession(now - 10000, 90)
+    await manager.syncSession(user, session, { currentTime: 150, timeListened: 60, duration: 1000 })
+
+    const stored = await Database.mediaProgressModel.findOne({ where: { userId: user.id, mediaItemId: book.id } })
+    expect(stored.isFinished).to.be.true
+    expect(stored.currentTime).to.equal(100)
+    expect(SocketAuthority.clientEmitter.calledWith(user.id, 'user_item_progress_updated')).to.be.false
+  })
+
+  it('does not recover a paused stale session closing without active progress after reset', async () => {
+    const now = Date.now()
+    const mp = await Database.mediaProgressModel.create({
+      userId: user.id,
+      mediaItemId: book.id,
+      mediaItemType: 'book',
+      duration: 1000,
+      currentTime: 0,
+      isFinished: false,
+      extraData: { libraryItemId: libraryItem.id, progress: 0, audioUpdatedAt: now - 1000 }
+    })
+
+    const manager = makeManager()
+    const pausedSession = makeSession(now - 10000, 350)
+    manager.sessions.push(pausedSession)
+
+    await manager.closeSession(user, pausedSession, { currentTime: 350, timeListened: 0, duration: 1000 })
+
+    let stored = await Database.mediaProgressModel.findOne({ where: { userId: user.id, mediaItemId: book.id } })
+    expect(stored.currentTime).to.equal(0)
+
+    // Also verify after a rejected tick followed by a reset and a paused close at the same position
+    await mp.applyProgressUpdate({ currentTime: 400, duration: 1000, progress: 0.4 })
+    const session2 = makeSession(now - 20000, 100)
+    session2.id = 'session-2'
+    manager.sessions.push(session2)
+    await manager.syncSession(user, session2, { currentTime: 110, timeListened: 10, duration: 1000 })
+    await mp.applyProgressUpdate({ currentTime: 0, duration: 1000, progress: 0 })
+    await manager.closeSession(user, session2, { currentTime: 110, timeListened: 0, duration: 1000 })
+
+    stored = await Database.mediaProgressModel.findOne({ where: { userId: user.id, mediaItemId: book.id } })
+    expect(stored.currentTime).to.equal(0)
+  })
+
+  it('keeps strict LWW when syncSession provides an explicit stale updatedAt', async () => {
+    const now = Date.now()
+    await Database.mediaProgressModel.create({
+      userId: user.id,
+      mediaItemId: book.id,
+      mediaItemType: 'book',
+      duration: 1000,
+      currentTime: 400,
+      isFinished: false,
+      extraData: { libraryItemId: libraryItem.id, progress: 0.4, audioUpdatedAt: now - 1000 }
+    })
+
+    const manager = makeManager()
+    const session = makeSession(now - 10000, 100)
+    await manager.syncSession(user, session, { currentTime: 450, timeListened: 10, duration: 1000, updatedAt: now - 5000 })
+
+    const stored = await Database.mediaProgressModel.findOne({ where: { userId: user.id, mediaItemId: book.id } })
+    expect(stored.currentTime).to.equal(400)
+    expect(SocketAuthority.clientEmitter.calledWith(user.id, 'user_item_progress_updated')).to.be.false
+  })
 })

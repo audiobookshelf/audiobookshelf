@@ -436,10 +436,16 @@ class PlaybackSessionManager {
     }
 
     const previousProgressSyncAt = session.lastProgressSyncAt ?? session.updatedAt ?? session.startedAt ?? 0
-    const incomingUpdatedAt = this._parseClampedTimestamp(syncData.updatedAt) ?? previousProgressSyncAt
-    const effectiveCurrentTime = typeof syncData.currentTime === 'number' && Number.isFinite(syncData.currentTime) && syncData.currentTime >= 0 ? syncData.currentTime : session.currentTime
+    const parsedExplicitUpdatedAt = this._parseClampedTimestamp(syncData.updatedAt)
+    const incomingUpdatedAt = parsedExplicitUpdatedAt ?? previousProgressSyncAt
+    const previousSessionCurrentTime = typeof session.currentTime === 'number' && Number.isFinite(session.currentTime) ? session.currentTime : 0
+    const hasExplicitCurrentTime = typeof syncData.currentTime === 'number' && Number.isFinite(syncData.currentTime) && syncData.currentTime >= 0
+    const effectiveCurrentTime = hasExplicitCurrentTime ? syncData.currentTime : session.currentTime
     const effectiveDuration = typeof syncData.duration === 'number' && Number.isFinite(syncData.duration) && syncData.duration > 0 ? syncData.duration : session.duration || 0
     const progressForPayload = effectiveDuration > 0 ? Math.min(1, Math.max(0, effectiveCurrentTime / effectiveDuration)) : 0
+    const timeListened = typeof syncData.timeListened === 'number' ? syncData.timeListened : typeof syncData.timeListened === 'string' && syncData.timeListened.trim() !== '' ? Number(syncData.timeListened) : NaN
+    const hasActiveProgress = (Number.isFinite(timeListened) && timeListened > 0) || effectiveCurrentTime > previousSessionCurrentTime
+    const allowForwardRecovery = parsedExplicitUpdatedAt === null && hasExplicitCurrentTime && hasActiveProgress
 
     const updateResponse = await user.createUpdateMediaProgressFromPayload(
       {
@@ -452,13 +458,14 @@ class PlaybackSessionManager {
         markAsFinishedTimeRemaining: library.librarySettings.markAsFinishedTimeRemaining,
         markAsFinishedPercentComplete: library.librarySettings.markAsFinishedPercentComplete
       },
-      { lwwTimestamp: incomingUpdatedAt }
+      { lwwTimestamp: incomingUpdatedAt, allowForwardRecovery }
     )
 
     session.addListeningTime(syncData.timeListened)
     Logger.debug(`[PlaybackSessionManager] syncSession "${session.id}" (Device: ${session.deviceDescription}) | Total Time Listened: ${session.timeListening}`)
 
     if (updateResponse.skippedStale) {
+      session.currentTime = effectiveCurrentTime
       session.lastProgressSyncAt = Math.max(session.lastProgressSyncAt ?? 0, previousProgressSyncAt)
       Logger.info(`[PlaybackSessionManager] Not updating progress for "${session.displayTitle}" in syncSession because MediaProgress was updated more recently than ${incomingUpdatedAt} (incoming currentTime: ${effectiveCurrentTime})`)
     } else if (updateResponse.mediaProgress) {

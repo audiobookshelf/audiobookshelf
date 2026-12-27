@@ -725,7 +725,7 @@ class User extends Model {
    * TODO: Uses old model and should account for the different between ebook/audiobook progress
    *
    * @param {ProgressUpdatePayload} progressPayload
-   * @param {{ lwwTimestamp?: number }} [options]
+   * @param {{ lwwTimestamp?: number, allowForwardRecovery?: boolean }} [options]
    * @returns {Promise<{ mediaProgress?: import('./MediaProgress')|null, skippedStale?: boolean, error?: string, statusCode?: number }>}
    */
   async createUpdateMediaProgressFromPayload(progressPayload, options = {}) {
@@ -824,6 +824,7 @@ class User extends Model {
     }
 
     const lwwTimestamp = typeof options?.lwwTimestamp === 'number' && Number.isFinite(options.lwwTimestamp) ? options.lwwTimestamp : null
+    const allowForwardRecovery = !!options?.allowForwardRecovery
     const upsertCachedProgress = (mp) => {
       const exists = this.mediaProgresses.some((item) => item.id === mp.id)
       this.mediaProgresses = exists ? this.mediaProgresses.map((item) => (item.id === mp.id ? mp : item)) : [...this.mediaProgresses, mp]
@@ -831,12 +832,18 @@ class User extends Model {
 
     if (mediaProgress) {
       const progressAudioUpdatedAt = mediaProgress.extraData?.audioUpdatedAt ?? mediaProgress.updatedAt.valueOf()
+      const incomingCurrentTime = typeof progressPayload.currentTime === 'number' && Number.isFinite(progressPayload.currentTime) ? progressPayload.currentTime : null
+      const storedCurrentTime = Number.isFinite(Number(mediaProgress.currentTime)) ? Number(mediaProgress.currentTime) : 0
+      const canRecoverForward = allowForwardRecovery && !mediaProgress.isFinished && incomingCurrentTime !== null && incomingCurrentTime > storedCurrentTime
       if (lwwTimestamp !== null && progressAudioUpdatedAt > lwwTimestamp) {
-        upsertCachedProgress(mediaProgress)
-        return {
-          mediaProgress: null,
-          skippedStale: true
+        if (!canRecoverForward) {
+          upsertCachedProgress(mediaProgress)
+          return {
+            mediaProgress: null,
+            skippedStale: true
+          }
         }
+        Logger.debug(`[User] Allowing forward progress recovery for media item "${mediaItemId}" (${incomingCurrentTime} > ${storedCurrentTime}) despite stale lwwTimestamp (${lwwTimestamp} < ${progressAudioUpdatedAt})`)
       }
       mediaProgress = await mediaProgress.applyProgressUpdate(progressPayload)
       upsertCachedProgress(mediaProgress)
