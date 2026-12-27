@@ -318,6 +318,16 @@ describe('PlaybackSessionManager LWW progress sync', () => {
 
     stored = await Database.mediaProgressModel.findOne({ where: { userId: user.id, mediaItemId: book.id } })
     expect(stored.currentTime).to.equal(0)
+
+    // Paused at 110 (last synced 100), another device rewinds to 50, then session closes with timeListened: 0
+    await mp.applyProgressUpdate({ currentTime: 50, duration: 1000, progress: 0.05 })
+    const session3 = makeSession(now - 20000, 100)
+    session3.id = 'session-3'
+    manager.sessions.push(session3)
+    await manager.closeSession(user, session3, { currentTime: 110, timeListened: 0, duration: 1000 })
+
+    stored = await Database.mediaProgressModel.findOne({ where: { userId: user.id, mediaItemId: book.id } })
+    expect(stored.currentTime).to.equal(50)
   })
 
   it('keeps strict LWW when syncSession provides an explicit stale updatedAt', async () => {

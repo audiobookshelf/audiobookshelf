@@ -417,11 +417,11 @@ class PlaybackSessionManager {
     return run
   }
 
-  async syncSession(user, session, syncData) {
-    return this._serializeSessionOp(session.id, () => this._executeSyncSession(user, session, syncData))
+  async syncSession(user, session, syncData, options = {}) {
+    return this._serializeSessionOp(session.id, () => this._executeSyncSession(user, session, syncData, options))
   }
 
-  async _executeSyncSession(user, session, syncData) {
+  async _executeSyncSession(user, session, syncData, options = {}) {
     // TODO: Combine libraryItem query with library query
     const libraryItem = await Database.libraryItemModel.getExpandedById(session.libraryItemId)
     if (!libraryItem) {
@@ -443,8 +443,9 @@ class PlaybackSessionManager {
     const effectiveCurrentTime = hasExplicitCurrentTime ? syncData.currentTime : session.currentTime
     const effectiveDuration = typeof syncData.duration === 'number' && Number.isFinite(syncData.duration) && syncData.duration > 0 ? syncData.duration : session.duration || 0
     const progressForPayload = effectiveDuration > 0 ? Math.min(1, Math.max(0, effectiveCurrentTime / effectiveDuration)) : 0
+    const isClosing = !!options?.isClosing
     const timeListened = typeof syncData.timeListened === 'number' ? syncData.timeListened : typeof syncData.timeListened === 'string' && syncData.timeListened.trim() !== '' ? Number(syncData.timeListened) : NaN
-    const hasActiveProgress = (Number.isFinite(timeListened) && timeListened > 0) || effectiveCurrentTime > previousSessionCurrentTime
+    const hasActiveProgress = (Number.isFinite(timeListened) && timeListened > 0) || (!isClosing && effectiveCurrentTime > previousSessionCurrentTime)
     const allowForwardRecovery = parsedExplicitUpdatedAt === null && hasExplicitCurrentTime && hasActiveProgress
 
     const updateResponse = await user.createUpdateMediaProgressFromPayload(
@@ -494,7 +495,7 @@ class PlaybackSessionManager {
    */
   async closeSession(user, session, syncData = null) {
     if (syncData) {
-      await this.syncSession(user, session, syncData)
+      await this.syncSession(user, session, syncData, { isClosing: true })
     } else {
       await this._serializeSessionOp(session.id, () => this.saveSession(session))
     }
