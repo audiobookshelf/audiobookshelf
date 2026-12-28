@@ -2,9 +2,11 @@ const { expect } = require('chai')
 const sinon = require('sinon')
 const fileUtils = require('../../../server/utils/fileUtils')
 const fs = require('../../../server/libs/fsExtra')
+const Ffmpeg = require('../../../server/libs/fluentFfmpeg')
+const Logger = require('../../../server/Logger')
 const EventEmitter = require('events')
 
-const { generateFFMetadata, addCoverAndMetadataToFile } = require('../../../server/utils/ffmpegHelpers')
+const { generateFFMetadata, addCoverAndMetadataToFile, extractCoverArt } = require('../../../server/utils/ffmpegHelpers')
 
 global.isWin = process.platform === 'win32'
 
@@ -245,5 +247,74 @@ describe('addCoverAndMetadataToFile', () => {
 
     // Restore the stub
     sinon.restore()
+  })
+})
+
+describe('extractCoverArt', () => {
+  beforeEach(() => {
+    sinon.stub(Logger, 'debug')
+    sinon.stub(Logger, 'error')
+  })
+
+  afterEach(() => {
+    sinon.restore()
+  })
+
+  it('writes cover art to a temporary file with a timeout and atomically moves it on success', async () => {
+    sinon.stub(fs, 'ensureDir').resolves()
+    const moveStub = sinon.stub(fs, 'move').resolves()
+    const removeStub = sinon.stub(fs, 'remove').resolves()
+
+    let capturedTimeout = null
+    let capturedTempPath = null
+    sinon.stub(Ffmpeg.prototype, 'run').callsFake(function () {
+      capturedTimeout = this.options.timeout
+      capturedTempPath = this._outputs[0].target
+      this.emit('end')
+    })
+
+    const outputPath = '/path/to/metadata/cover.jpg'
+    const result = await extractCoverArt('/path/to/audio/book.m4b', outputPath)
+
+    expect(result).to.equal(outputPath)
+    expect(capturedTimeout).to.equal(60)
+    expect(capturedTempPath).to.match(/^\/path\/to\/metadata\/\.tmp\..*\.cover\.jpg$/)
+    expect(moveStub.calledOnceWith(capturedTempPath, outputPath, { overwrite: true })).to.be.true
+    expect(removeStub.called).to.be.false
+  })
+
+  it('removes the temporary file and resolves false when ffmpeg fails or times out', async () => {
+    sinon.stub(fs, 'ensureDir').resolves()
+    const moveStub = sinon.stub(fs, 'move').resolves()
+    const removeStub = sinon.stub(fs, 'remove').resolves()
+
+    let capturedTempPath = null
+    sinon.stub(Ffmpeg.prototype, 'run').callsFake(function () {
+      capturedTempPath = this._outputs[0].target
+      this.emit('error', new Error('process ran into a timeout (60s)'))
+    })
+
+    const result = await extractCoverArt('/path/to/audio/book.m4b', '/path/to/metadata/cover.jpg')
+
+    expect(result).to.equal(false)
+    expect(moveStub.called).to.be.false
+    expect(removeStub.calledOnceWith(capturedTempPath)).to.be.true
+  })
+
+  it('removes the temporary file and resolves false when moving the extracted cover fails', async () => {
+    sinon.stub(fs, 'ensureDir').resolves()
+    sinon.stub(fs, 'move').rejects(new Error('EXDEV'))
+    const removeStub = sinon.stub(fs, 'remove').resolves()
+
+    let capturedTempPath = null
+    sinon.stub(Ffmpeg.prototype, 'run').callsFake(function () {
+      capturedTempPath = this._outputs[0].target
+      this.emit('end')
+    })
+
+    const result = await extractCoverArt('/path/to/audio/book.m4b', '/path/to/metadata/cover.jpg')
+
+    expect(result).to.equal(false)
+    expect(removeStub.calledOnceWith(capturedTempPath)).to.be.true
   })
 })
