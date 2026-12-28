@@ -157,10 +157,16 @@ describe('TokenManager', () => {
       expect(result).to.equal(null)
     })
 
-    it('prefers x-refresh-token header over cookie and handles undefined req.cookies', async () => {
+    it('prefers refresh_token cookie over x-refresh-token header, falls back when cookie is empty/invalid, and handles undefined req.cookies', async () => {
       const req = { user: { id: userId }, headers: { 'x-refresh-token': 'header-tok' }, cookies: { refresh_token: 'cookie-tok' } }
       const res = { cookie: sinon.spy() }
       await tokenManager.invalidateJwtSessionsForUser(targetUser, req, res)
+      expect(sessionFindOne.firstCall.args[0].where[Op.or]).to.deep.equal([{ refreshToken: 'cookie-tok' }, { lastRefreshToken: 'cookie-tok' }])
+
+      sessionFindOne.resetHistory()
+      sessionDestroy.resetHistory()
+      const reqEmptyCookieWithHeader = { user: { id: userId }, headers: { 'x-refresh-token': 'header-tok' }, cookies: { refresh_token: '' } }
+      await tokenManager.invalidateJwtSessionsForUser(targetUser, reqEmptyCookieWithHeader, { cookie: sinon.spy() })
       expect(sessionFindOne.firstCall.args[0].where[Op.or]).to.deep.equal([{ refreshToken: 'header-tok' }, { lastRefreshToken: 'header-tok' }])
 
       sessionFindOne.resetHistory()
@@ -202,7 +208,7 @@ describe('TokenManager', () => {
     })
   })
 
-  describe('rotateTokensForSession null session race & strict rotation (#5846)', () => {
+  describe('rotateTokensForSession race conditions and strict rotation', () => {
     it('returns null and skips setting cookie when raced session was concurrently deleted', async () => {
       const sessionUpdate = sinon.stub().resolves([0])
       const sessionFindOne = sinon.stub().resolves(null)
@@ -329,6 +335,10 @@ describe('TokenManager', () => {
       expect(ok).to.equal(true)
       expect(destroyStub.calledOnce).to.be.true
       expect(destroyStub.firstCall.args[0].where[Op.or]).to.deep.equal([{ refreshToken: 'grace-tok' }, { lastRefreshToken: 'grace-tok' }])
+
+      destroyStub.resetHistory()
+      expect(await tokenManager.invalidateRefreshToken({ invalid: true })).to.equal(false)
+      expect(destroyStub.called).to.be.false
     })
   })
 })

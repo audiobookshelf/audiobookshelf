@@ -473,9 +473,9 @@ class TokenManager {
    * @returns {Promise<{ accessToken:string, refreshToken:string }|null>} new tokens for the current session if kept alive
    */
   async invalidateJwtSessionsForUser(user, req, res) {
-    const headerToken = req.headers?.['x-refresh-token']
     const cookieToken = req.cookies?.refresh_token
-    const currentRefreshToken = typeof headerToken === 'string' && headerToken ? headerToken : typeof cookieToken === 'string' && cookieToken ? cookieToken : null
+    const headerToken = req.headers?.['x-refresh-token']
+    const currentRefreshToken = typeof cookieToken === 'string' && cookieToken ? cookieToken : typeof headerToken === 'string' && headerToken ? headerToken : null
     if (req.user.id === user.id && currentRefreshToken) {
       // Current user is the same as the user to invalidate sessions for
       // So rotate token for current session
@@ -550,7 +550,7 @@ class TokenManager {
    * @returns {Promise<boolean>}
    */
   async invalidateRefreshToken(refreshToken) {
-    if (!refreshToken) {
+    if (typeof refreshToken !== 'string' || !refreshToken) {
       Logger.error(`[TokenManager] No refresh token provided to invalidate`)
       return false
     }
