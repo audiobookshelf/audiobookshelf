@@ -99,20 +99,21 @@ class PodcastScanner {
 
       // Update audio files that were modified
       if (libraryItemData.audioLibraryFilesModified.length) {
+        const existingEpisodePaths = new Set(existingPodcastEpisodes.map((ep) => ep.audioFile?.metadata?.path).filter(Boolean))
         const audioLibraryFilesToProbe = []
-        const unchangedAudioFiles = []
+        const unchangedByPath = new Map()
 
         for (const modifiedFile of libraryItemData.audioLibraryFilesModified) {
-          const hasMatchingEpisode = existingPodcastEpisodes.some((ep) => ep.audioFile?.metadata?.path === modifiedFile.old.metadata.path || ep.audioFile?.ino === modifiedFile.old.ino)
-          if (hasMatchingEpisode && LibraryItemScanData.isFileContentUnchanged(modifiedFile.old, modifiedFile.new)) {
-            unchangedAudioFiles.push(modifiedFile)
+          const filePath = modifiedFile.old.metadata?.path
+          if (filePath && existingEpisodePaths.has(filePath) && LibraryItemScanData.isFileContentUnchanged(modifiedFile.old, modifiedFile.new)) {
+            unchangedByPath.set(filePath, modifiedFile)
           } else {
             audioLibraryFilesToProbe.push(modifiedFile.new)
           }
         }
 
         for (const podcastEpisode of existingPodcastEpisodes) {
-          const matchedUnchanged = unchangedAudioFiles.find((uf) => uf.old.metadata.path === podcastEpisode.audioFile?.metadata?.path || uf.old.ino === podcastEpisode.audioFile?.ino)
+          const matchedUnchanged = unchangedByPath.get(podcastEpisode.audioFile?.metadata?.path)
           if (!matchedUnchanged) continue
 
           libraryScan.addLog(LogLevel.DEBUG, `Skipping ffprobe for podcast episode "${podcastEpisode.title}" (path, size, and mtimeMs unchanged; updating ino "${podcastEpisode.audioFile.ino}" -> "${matchedUnchanged.new.ino}")`)

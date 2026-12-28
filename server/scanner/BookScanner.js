@@ -90,21 +90,22 @@ class BookScanner {
 
       // Update audio files that were modified
       if (libraryItemData.audioLibraryFilesModified.length) {
+        const existingAudioPaths = new Set(media.audioFiles.map((af) => af.metadata?.path).filter(Boolean))
         const audioLibraryFilesToProbe = []
-        const unchangedAudioFiles = []
+        const unchangedByPath = new Map()
 
         for (const modifiedFile of libraryItemData.audioLibraryFilesModified) {
-          const hasMatchingAudioFile = media.audioFiles.some((af) => af.metadata?.path === modifiedFile.old.metadata.path || af.ino === modifiedFile.old.ino)
-          if (hasMatchingAudioFile && LibraryItemScanData.isFileContentUnchanged(modifiedFile.old, modifiedFile.new)) {
-            unchangedAudioFiles.push(modifiedFile)
+          const filePath = modifiedFile.old.metadata?.path
+          if (filePath && existingAudioPaths.has(filePath) && LibraryItemScanData.isFileContentUnchanged(modifiedFile.old, modifiedFile.new)) {
+            unchangedByPath.set(filePath, modifiedFile)
           } else {
             audioLibraryFilesToProbe.push(modifiedFile.new)
           }
         }
 
-        if (unchangedAudioFiles.length) {
+        if (unchangedByPath.size) {
           media.audioFiles = media.audioFiles.map((audioFileObj) => {
-            const matchedUnchanged = unchangedAudioFiles.find((uf) => uf.old.metadata.path === audioFileObj.metadata?.path || uf.old.ino === audioFileObj.ino)
+            const matchedUnchanged = unchangedByPath.get(audioFileObj.metadata?.path)
             if (!matchedUnchanged) return audioFileObj
 
             libraryScan.addLog(LogLevel.DEBUG, `Skipping ffprobe for "${matchedUnchanged.new.metadata.relPath}" (path, size, and mtimeMs unchanged; updating ino "${audioFileObj.ino}" -> "${matchedUnchanged.new.ino}")`)

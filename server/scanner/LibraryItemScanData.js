@@ -281,14 +281,6 @@ class LibraryItemScanData {
   }
 
   /**
-   * Update existing library file with scanned in library file data
-   * @param {string} libraryItemPath
-   * @param {LibraryItem.LibraryFileObject} existingLibraryFile 
-   * @param {import('../objects/files/LibraryFile')} scannedLibraryFile 
-   * @param {import('./LibraryScan')} libraryScan
-   * @returns {boolean} false if no changes
-   */
-  /**
    * Check whether a modified library file kept the same path, size, and mtimeMs
    * (for example, when only the virtual inode or ctime/birthtime changed after a FUSE/SMB/NFS remount).
    * @param {LibraryItem.LibraryFileObject} oldFile
@@ -308,6 +300,14 @@ class LibraryItemScanData {
     )
   }
 
+  /**
+   * Update existing library file with scanned in library file data
+   * @param {string} libraryItemPath
+   * @param {LibraryItem.LibraryFileObject} existingLibraryFile
+   * @param {import('../objects/files/LibraryFile')} scannedLibraryFile
+   * @param {import('./LibraryScan')} libraryScan
+   * @returns {boolean} false if no changes
+   */
   compareUpdateLibraryFile(libraryItemPath, existingLibraryFile, scannedLibraryFile, libraryScan) {
     let hasChanges = false
 
