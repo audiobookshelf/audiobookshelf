@@ -21,6 +21,8 @@ const PATCHABLE_SETTINGS_KEYS = new Set([
   'logLevel',
   'homeBookshelfView',
   'bookshelfView',
+  'collapseSeriesByDefault',
+  'showSubtitlesByDefault',
   'dateFormat',
   'timeFormat',
   'language',
@@ -65,6 +67,9 @@ class ServerSettings {
     // Bookshelf Display
     this.homeBookshelfView = BookshelfView.DETAIL
     this.bookshelfView = BookshelfView.DETAIL
+    // Defaults for client-side library display toggles (users can still override locally)
+    this.collapseSeriesByDefault = false
+    this.showSubtitlesByDefault = false
 
     // Podcasts
     this.podcastEpisodeSchedule = '0 * * * *' // Every hour
@@ -139,6 +144,8 @@ class ServerSettings {
 
     this.homeBookshelfView = settings.homeBookshelfView || BookshelfView.STANDARD
     this.bookshelfView = settings.bookshelfView || BookshelfView.STANDARD
+    this.collapseSeriesByDefault = !!settings.collapseSeriesByDefault
+    this.showSubtitlesByDefault = !!settings.showSubtitlesByDefault
 
     this.sortingIgnorePrefix = !!settings.sortingIgnorePrefix
     this.sortingPrefixes = settings.sortingPrefixes || ['the']
@@ -251,6 +258,8 @@ class ServerSettings {
       loggerScannerLogsToKeep: this.loggerScannerLogsToKeep,
       homeBookshelfView: this.homeBookshelfView,
       bookshelfView: this.bookshelfView,
+      collapseSeriesByDefault: this.collapseSeriesByDefault,
+      showSubtitlesByDefault: this.showSubtitlesByDefault,
       podcastEpisodeSchedule: this.podcastEpisodeSchedule,
       sortingIgnorePrefix: this.sortingIgnorePrefix,
       sortingPrefixes: [...this.sortingPrefixes],
