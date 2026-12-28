@@ -6,6 +6,7 @@ const Logger = require('../Logger')
 const SocketAuthority = require('../SocketAuthority')
 const { isNullOrNaN } = require('../utils')
 const TokenManager = require('../auth/TokenManager')
+const MediaProgress = require('./MediaProgress')
 
 class UserCache {
   constructor() {
@@ -725,7 +726,7 @@ class User extends Model {
    * TODO: Uses old model and should account for the different between ebook/audiobook progress
    *
    * @param {ProgressUpdatePayload} progressPayload
-   * @param {{ lwwTimestamp?: number, allowForwardRecovery?: boolean }} [options]
+   * @param {{ lwwTimestamp?: number, audioUpdatedAt?: number|null, allowForwardRecovery?: boolean }} [options]
    * @returns {Promise<{ mediaProgress?: import('./MediaProgress')|null, skippedStale?: boolean, error?: string, statusCode?: number }>}
    */
   async createUpdateMediaProgressFromPayload(progressPayload, options = {}) {
@@ -845,12 +846,11 @@ class User extends Model {
         }
         Logger.debug(`[User] Allowing forward progress recovery for media item "${mediaItemId}" (${incomingCurrentTime} > ${storedCurrentTime}) despite stale lwwTimestamp (${lwwTimestamp} < ${progressAudioUpdatedAt})`)
       }
-      mediaProgress = await mediaProgress.applyProgressUpdate(progressPayload)
+      mediaProgress = await mediaProgress.applyProgressUpdate(progressPayload, options)
       upsertCachedProgress(mediaProgress)
     } else {
       const hasAudioOrFinishUpdate = !isNullOrNaN(progressPayload.currentTime) || !isNullOrNaN(progressPayload.duration) || progressPayload.isFinished !== undefined
-      const lastUpdateMs = progressPayload.lastUpdate && typeof progressPayload.lastUpdate !== 'boolean' ? new Date(progressPayload.lastUpdate).valueOf() : NaN
-      const audioUpdatedAt = hasAudioOrFinishUpdate ? (Number.isFinite(lastUpdateMs) && lastUpdateMs > 0 ? Math.min(lastUpdateMs, Date.now()) : Date.now()) : 0
+      const audioUpdatedAt = hasAudioOrFinishUpdate ? MediaProgress.resolveAudioUpdatedAt(progressPayload, options) : 0
       const newMediaProgressPayload = {
         userId: this.id,
         mediaItemId,

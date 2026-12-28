@@ -182,12 +182,33 @@ class MediaProgress extends Model {
   }
 
   /**
+   * Resolve the clamped timestamp to store in extraData.audioUpdatedAt
+   *
+   * @param {import('./User').ProgressUpdatePayload} progressPayload
+   * @param {{ audioUpdatedAt?: number|null }} [options]
+   * @returns {number}
+   */
+  static resolveAudioUpdatedAt(progressPayload, options = {}) {
+    const rawTimestamp = options?.audioUpdatedAt ?? progressPayload?.lastUpdate
+    const parsedMs =
+      typeof rawTimestamp === 'number'
+        ? rawTimestamp
+        : typeof rawTimestamp === 'string' && rawTimestamp.trim() !== '' && !Number.isNaN(Number(rawTimestamp))
+          ? Number(rawTimestamp)
+          : rawTimestamp && typeof rawTimestamp !== 'boolean'
+            ? new Date(rawTimestamp).valueOf()
+            : NaN
+    return Number.isFinite(parsedMs) && parsedMs > 0 ? Math.min(parsedMs, Date.now()) : Date.now()
+  }
+
+  /**
    * Apply update to media progress
    *
    * @param {import('./User').ProgressUpdatePayload} progressPayload
+   * @param {{ audioUpdatedAt?: number|null }} [options]
    * @returns {Promise<MediaProgress>}
    */
-  async applyProgressUpdate(progressPayload) {
+  async applyProgressUpdate(progressPayload, options = {}) {
     if (!this.extraData) this.extraData = {}
     if (progressPayload.isFinished !== undefined) {
       if (progressPayload.isFinished && !this.isFinished) {
@@ -254,8 +275,7 @@ class MediaProgress extends Model {
 
     // Track audio/finish update timestamp separately so ebook-only updates do not block open audio sessions
     if (this.changed('currentTime') || this.changed('duration') || this.changed('isFinished')) {
-      const lastUpdateMs = progressPayload.lastUpdate && typeof progressPayload.lastUpdate !== 'boolean' ? new Date(progressPayload.lastUpdate).valueOf() : NaN
-      this.extraData.audioUpdatedAt = Number.isFinite(lastUpdateMs) && lastUpdateMs > 0 ? Math.min(lastUpdateMs, Date.now()) : Date.now()
+      this.extraData.audioUpdatedAt = MediaProgress.resolveAudioUpdatedAt(progressPayload, options)
       this.changed('extraData', true)
     } else if (this.changed() && this.extraData.audioUpdatedAt === undefined && this.updatedAt) {
       this.extraData.audioUpdatedAt = this.updatedAt.valueOf()

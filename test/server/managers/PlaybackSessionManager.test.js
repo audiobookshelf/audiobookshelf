@@ -350,4 +350,66 @@ describe('PlaybackSessionManager LWW progress sync', () => {
     expect(stored.currentTime).to.equal(400)
     expect(SocketAuthority.clientEmitter.calledWith(user.id, 'user_item_progress_updated')).to.be.false
   })
+
+  it('stores clamped client updatedAt in audioUpdatedAt so behind-clock syncSession clients do not self-block', async () => {
+    const now = Date.now()
+    const t1 = now - 60000
+    const t2 = now - 50000
+    const t3 = now - 45000
+
+    const manager = makeManager()
+    const session = makeSession(now - 70000, 0)
+    manager.sessions.push(session)
+
+    // Initial create + consecutive updates from a client whose clock is 60s behind the server
+    await manager.syncSession(user, session, { currentTime: 100, timeListened: 10, duration: 1000, updatedAt: t1 })
+    await manager.syncSession(user, session, { currentTime: 110, timeListened: 10, duration: 1000, updatedAt: t2 })
+    await manager.closeSession(user, session, { currentTime: 115, timeListened: 5, duration: 1000, updatedAt: t3 })
+
+    const stored = await Database.mediaProgressModel.findOne({ where: { userId: user.id, mediaItemId: book.id } })
+    expect(stored.currentTime).to.equal(115)
+    expect(stored.extraData.audioUpdatedAt).to.equal(t3)
+  })
+
+  it('resolves syncLocalSession LWW from DB even if user.mediaProgresses cache holds a stale newer entry', async () => {
+    const now = Date.now()
+    user.mediaProgresses = [
+      {
+        id: 'stale-cache-id',
+        mediaItemId: book.id,
+        currentTime: 900,
+        updatedAt: new Date(now),
+        extraData: { audioUpdatedAt: now }
+      }
+    ]
+    sinon.stub(Database, 'getPlaybackSession').resolves(null)
+    sinon.stub(Database, 'createPlaybackSession').resolves()
+    sinon.stub(user, 'checkCanAccessLibraryItem').returns(true)
+    libraryItem.media = book
+    book.getPlaybackDuration = () => 1000
+    book.oldMetadataToJSON = () => ({ title: 'Test Book' })
+
+    const manager = makeManager()
+    const res = await manager.syncLocalSession(
+      user,
+      {
+        id: 'local-sess-db-auth',
+        userId: user.id,
+        libraryId: library.id,
+        libraryItemId: libraryItem.id,
+        bookId: book.id,
+        mediaType: 'book',
+        duration: 1000,
+        currentTime: 220,
+        timeListening: 20,
+        updatedAt: now - 30000
+      },
+      {}
+    )
+
+    expect(res.progressSynced).to.be.true
+    const stored = await Database.mediaProgressModel.findOne({ where: { userId: user.id, mediaItemId: book.id } })
+    expect(stored.currentTime).to.equal(220)
+    expect(stored.extraData.audioUpdatedAt).to.equal(now - 30000)
+  })
 })
