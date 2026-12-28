@@ -886,7 +886,7 @@ class LibraryItemController {
       })
     } catch (error) {
       Logger.error(`[LibraryItemController] Failed to scan library item "${req.libraryItem.id}"`, error)
-      res.status(500).send(error.message || 'Failed to scan library item')
+      res.status(500).send('Failed to scan library item')
     }
   }
 
