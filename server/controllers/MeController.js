@@ -42,7 +42,9 @@ class MeController {
       return res.json({ sessions: [], total: 0, numPages: 0, page, itemsPerPage })
     }
 
-    const refreshToken = req.cookies.refresh_token || req.headers['x-refresh-token']
+    const cookieToken = req.cookies.refresh_token
+    const headerToken = req.headers['x-refresh-token']
+    const refreshToken = typeof cookieToken === 'string' ? cookieToken : typeof headerToken === 'string' ? headerToken : null
     const { rows, count } = await Database.sessionModel.findAndCountAll({
       where: {
         userId: req.user.id,
@@ -495,7 +497,7 @@ class MeController {
     for (const mediaProgress of mediaProgressesInProgress) {
       const oldMediaProgress = mediaProgress.getOldMediaProgress()
       const libraryItem = libraryItems.find((li) => li.id === oldMediaProgress.libraryItemId)
-      if (libraryItem) {
+      if (libraryItem && req.user.checkCanAccessLibraryItem(libraryItem)) {
         if (oldMediaProgress.episodeId && libraryItem.isPodcast) {
           const episode = libraryItem.media.podcastEpisodes.find((ep) => ep.id === oldMediaProgress.episodeId)
           if (episode) {
@@ -593,6 +595,11 @@ class MeController {
    * @param {Response} res
    */
   async updateUserEReaderDevices(req, res) {
+    if (!req.user.permissions?.createEreader) {
+      Logger.warn(`[MeController] User "${req.user.username}" attempted to update e-reader devices without permission`)
+      return res.sendStatus(403)
+    }
+
     if (!req.body.ereaderDevices || !Array.isArray(req.body.ereaderDevices)) {
       return res.status(400).send('Invalid payload. ereaderDevices array required')
     }
