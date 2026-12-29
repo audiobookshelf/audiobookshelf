@@ -2,6 +2,7 @@ const { expect } = require('chai')
 const { Sequelize } = require('sequelize')
 
 const Database = require('../../../server/Database')
+const LibraryController = require('../../../server/controllers/LibraryController')
 
 describe('Collection', () => {
   /** @type {string} */
@@ -102,6 +103,32 @@ describe('Collection', () => {
       const minifiedSize = JSON.stringify(minified).length
 
       expect(minifiedSize).to.be.lessThan(expandedSize * 0.5)
+    })
+  })
+
+  describe('GET /api/libraries/:id/collections', () => {
+    async function getCollections(query) {
+      let payload = null
+      await LibraryController.getCollectionsForLibrary({ query, user: null, library: { id: libraryId } }, { json: (data) => (payload = data) })
+      return payload
+    }
+
+    it('keeps expanded books with minified=1', async () => {
+      const book = (await getCollections({ minified: '1' })).results[0].books[0]
+
+      expect(book.libraryFiles).to.have.lengthOf(30)
+      expect(book.media.tracks).to.have.lengthOf(30)
+    })
+
+    it('returns minified books only with books=minified', async () => {
+      const expanded = await getCollections({})
+      const minified = await getCollections({ books: 'minified' })
+
+      expect(expanded.results[0].books[0].media.tracks).to.have.lengthOf(30)
+      expect(minified.results[0].books[0]).to.not.have.property('libraryFiles')
+      expect(minified.results[0].books[0].media).to.not.have.property('tracks')
+      expect(minified.results[0].books[0].media.numTracks).to.equal(30)
+      expect(minified).to.have.all.keys(Object.keys(expanded))
     })
   })
 })
