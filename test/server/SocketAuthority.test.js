@@ -3,29 +3,65 @@ const sinon = require('sinon')
 
 const Database = require('../../server/Database')
 const jwt = require('../../server/libs/jsonwebtoken')
-
-// Reload both modules together so the TokenManager class whose secret we set is the one SocketAuthority uses
-function loadSocketAuthority() {
-  delete require.cache[require.resolve('../../server/SocketAuthority')]
-  delete require.cache[require.resolve('../../server/auth/TokenManager')]
-  const SocketAuthority = require('../../server/SocketAuthority')
-  const TokenManager = require('../../server/auth/TokenManager')
-  return { SocketAuthority, TokenManager }
-}
+const SocketAuthority = require('../../server/SocketAuthority')
+const { makeUser, connectUsers } = require('./socketTestUtils')
 
 describe('SocketAuthority', () => {
+  let sockets
+
+  afterEach(() => {
+    sockets?.restore()
+    sockets = null
+  })
+
+  describe('libraryEmitter', () => {
+    it('sends only to users who can access the library', () => {
+      const admin = makeUser('admin', 'admin')
+      const allLibraries = makeUser('all', 'user')
+      const libraryA = makeUser('a', 'user', { accessAllLibraries: false, librariesAccessible: ['lib-a'] })
+      const libraryB = makeUser('b', 'user', { accessAllLibraries: false, librariesAccessible: ['lib-b'] })
+      sockets = connectUsers([admin, allLibraries, libraryA, libraryB])
+
+      SocketAuthority.libraryEmitter('author_updated', { id: 'author-1', libraryId: 'lib-b' }, 'lib-b')
+
+      expect(sockets.received('admin', 'author_updated')).to.have.length(1)
+      expect(sockets.received('all', 'author_updated')).to.have.length(1)
+      expect(sockets.received('b', 'author_updated')).to.deep.equal([{ id: 'author-1', libraryId: 'lib-b' }])
+      expect(sockets.received('a', 'author_updated')).to.have.length(0)
+    })
+  })
+})
+
+// Reload both modules together so the TokenManager class whose secret we set is the one SocketAuthority uses.
+// restoreModules puts the shared instances back for the other tests.
+function loadSocketAuthority() {
+  const paths = [require.resolve('../../server/SocketAuthority'), require.resolve('../../server/auth/TokenManager')]
+  const originals = paths.map((path) => require.cache[path])
+  paths.forEach((path) => delete require.cache[path])
+  const [SocketAuthority, TokenManager] = paths.map((path) => require(path))
+  const restoreModules = () => {
+    paths.forEach((path, i) => {
+      if (originals[i]) require.cache[path] = originals[i]
+      else delete require.cache[path]
+    })
+  }
+  return { SocketAuthority, TokenManager, restoreModules }
+}
+
+describe('SocketAuthority socket authentication', () => {
   const secret = 'test-jwt-secret'
   const userId = 'user-uuid-1'
 
   let SocketAuthority
   let TokenManager
+  let restoreModules
   let tokenManager
   let socket
   let user
   let userModel
 
   beforeEach(() => {
-    ;({ SocketAuthority, TokenManager } = loadSocketAuthority())
+    ;({ SocketAuthority, TokenManager, restoreModules } = loadSocketAuthority())
     TokenManager.TokenSecret = secret
     tokenManager = new TokenManager()
 
@@ -51,6 +87,7 @@ describe('SocketAuthority', () => {
 
   afterEach(() => {
     sinon.restore()
+    restoreModules()
   })
 
   describe('authenticateSocket', () => {

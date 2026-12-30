@@ -406,10 +406,14 @@ class ApiRouter {
 
     await Database.libraryItemModel.removeById(libraryItemId)
 
-    SocketAuthority.emitter('item_removed', {
-      id: libraryItemId,
+    SocketAuthority.libraryEmitter(
+      'item_removed',
+      {
+        id: libraryItemId,
+        libraryId
+      },
       libraryId
-    })
+    )
   }
 
   /**
@@ -456,7 +460,7 @@ class ApiRouter {
 
         // Remove series from library filter data
         Database.removeSeriesFromFilterData(libraryId, id)
-        SocketAuthority.emitter('series_removed', { id: id, libraryId: libraryId })
+        SocketAuthority.libraryEmitter('series_removed', { id: id, libraryId: libraryId }, libraryId)
       })
       // Close rss feeds - remove from db and emit socket event
       if (seriesToRemove.length) {
@@ -519,7 +523,7 @@ class ApiRouter {
       bookAuthorsToRemove.forEach(({ id, name, libraryId }) => {
         Database.removeAuthorFromFilterData(libraryId, id)
         // TODO: Clients were expecting full author in payload but its unnecessary
-        SocketAuthority.emitter('author_removed', { id, libraryId })
+        SocketAuthority.libraryEmitter('author_removed', { id, libraryId }, libraryId)
         Logger.info(`[ApiRouter] Removed author "${name}" with no books`)
       })
     } catch (error) {

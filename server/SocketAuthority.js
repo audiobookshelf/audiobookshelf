@@ -64,6 +64,17 @@ class SocketAuthority {
     }
   }
 
+  /**
+   * Emits event to all clients whose user can access the library
+   *
+   * @param {string} evt
+   * @param {any} data
+   * @param {string} libraryId
+   */
+  libraryEmitter(evt, data, libraryId) {
+    this.emitter(evt, data, (user) => user.checkCanAccessLibrary(libraryId))
+  }
+
   // Emits event to all clients for a specific user
   clientEmitter(userId, evt, data) {
     const clients = this.getClientsForUser(userId)
@@ -306,7 +317,7 @@ class SocketAuthority {
         return socket.emit('auth_failed', { message: 'Invalid API key' })
       }
     } else if (TokenManager.isSocketTicketPayload(token_data)) {
-      // Socket ticket from POST /api/me/socket-ticket (web client keeps its access token in an httpOnly cookie)
+      // Socket ticket from POST /api/socket-ticket (web client keeps its access token in an httpOnly cookie)
       if (token_data.exp < Date.now() / 1000) {
         Logger.error('Cannot validate socket - ticket expired')
         return socket.emit('auth_failed', { message: 'Token expired' })
