@@ -579,6 +579,13 @@ class LibraryController {
         }
       }
     )
+    if (this.playbackSessionManager) {
+      for (const session of this.playbackSessionManager.sessions) {
+        if (session.libraryId === req.library.id) {
+          session.libraryId = null
+        }
+      }
+    }
     Logger.info(`[LibraryController] Updated ${sessionsUpdated} playback sessions to remove library id`)
 
     const libraryJson = req.library.toOldJSON()
