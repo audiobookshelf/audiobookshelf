@@ -318,25 +318,15 @@ class Auth {
     })
 
     // Refresh token route
+    // The refresh token must be sent in the x-refresh-token header. The cookie is not accepted, because the
+    // browser sends it by itself and the response contains tokens that page scripts should not be able to get.
     router.post('/auth/refresh', async (req, res) => {
-      const cookieToken = req.cookies.refresh_token
-      const headerToken = req.headers['x-refresh-token']
-      let refreshToken = typeof cookieToken === 'string' ? cookieToken : null
-
-      // If x-refresh-token header is present, use it instead of the cookie
-      // and return the refresh token in the response
-      let shouldReturnRefreshToken = false
-      if (typeof headerToken === 'string' && headerToken) {
-        refreshToken = headerToken
-        shouldReturnRefreshToken = true
-      }
+      const refreshToken = req.headers['x-refresh-token']
 
       if (!refreshToken) {
         Logger.error(`[Auth] Failed to refresh token. No refresh token provided`)
         return res.status(401).json({ error: 'No refresh token provided' })
       }
-
-      Logger.debug(`[Auth] refreshing token. shouldReturnRefreshToken: ${shouldReturnRefreshToken}`)
 
       const refreshResponse = await this.tokenManager.handleRefreshToken(refreshToken, req, res)
       if (refreshResponse.error) {
@@ -346,7 +336,7 @@ class Auth {
       const userResponse = await this.getUserLoginResponsePayload(refreshResponse.user)
 
       userResponse.user.accessToken = refreshResponse.accessToken
-      userResponse.user.refreshToken = shouldReturnRefreshToken ? refreshResponse.refreshToken : null
+      userResponse.user.refreshToken = refreshResponse.refreshToken
       res.json(userResponse)
     })
 
