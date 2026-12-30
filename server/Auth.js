@@ -267,7 +267,7 @@ class Auth {
         res.redirect(302, `${authCb}${stateQuery}`)
       } else {
         Logger.error('[Auth] No callback or already expired')
-        res.redirect(`/login?error=${encodeURIComponent('No callback or already expired')}&autoLaunch=0`)
+        this.oidcAuthStrategy.redirectToLoginError(res, 'No callback or already expired')
       }
     }
   }
@@ -376,7 +376,7 @@ class Auth {
           if (isMobile) {
             return res.status(400).send('No session')
           }
-          return res.redirect(`/login?error=${encodeURIComponent('No sign-in session')}&autoLaunch=0`)
+          return this.oidcAuthStrategy.redirectToLoginError(res, 'No sign-in session')
         }
 
         // Set by getAuthorizationUrl. Read it here because passport removes the session entry.
@@ -389,7 +389,7 @@ class Auth {
           req.session[sessionKey].code_verifier = req.query.code_verifier
         }
 
-        function handleAuthError(isMobile, errorCode, errorMessage, logMessage, response) {
+        const handleAuthError = (isMobile, errorCode, errorMessage, logMessage, response) => {
           Logger.error(JSON.stringify(logMessage, null, 2))
           if (response) {
             // Depending on the error, it can also have a body
@@ -401,7 +401,7 @@ class Auth {
           if (isMobile) {
             return res.status(errorCode).send(errorMessage)
           } else {
-            return res.redirect(`/login?error=${encodeURIComponent(errorMessage)}&autoLaunch=0`)
+            return this.oidcAuthStrategy.redirectToLoginError(res, errorMessage)
           }
         }
 
