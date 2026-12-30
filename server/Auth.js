@@ -239,21 +239,23 @@ class Auth {
   }
 
   /**
-   * Informs the client in the right mode about a successfull login and the token
-   * (clients choise is restored from cookies).
+   * Informs the client in the right mode about a successfull openid login.
+   * Mobile logins get the tokens as JSON. Web logins are redirected to the callback URL from the auth_cb cookie,
+   * and the refresh token cookie is all the web client needs.
+   *
+   * Page scripts can set cookies, so cookies must not decide whether tokens are returned.
    *
    * @param {Request} req
    * @param {Response} res
    */
   async handleLoginSuccessBasedOnCookie(req, res) {
     // Handle token generation and get userResponse object
-    // For API based auth (e.g. mobile), we will return the refresh token in the response
-    const authMethod = typeof req.cookies.auth_method === 'string' ? req.cookies.auth_method : null
-    const isApiBased = this.isAuthMethodAPIBased(authMethod)
-    Logger.debug(`[Auth] handleLoginSuccessBasedOnCookie: isApiBased: ${isApiBased}, auth_method: ${authMethod}`)
-    const userResponse = await this.handleLoginSuccess(req, res, isApiBased)
+    // For mobile logins, we will return the refresh token in the response
+    const isMobileLogin = !!req.isMobileOpenIdLogin
+    Logger.debug(`[Auth] handleLoginSuccessBasedOnCookie: isMobileLogin: ${isMobileLogin}`)
+    const userResponse = await this.handleLoginSuccess(req, res, isMobileLogin)
 
-    if (isApiBased) {
+    if (isMobileLogin) {
       // REST request - send data
       res.json(userResponse)
     } else {
@@ -261,8 +263,8 @@ class Auth {
       const authCb = typeof req.cookies.auth_cb === 'string' ? req.cookies.auth_cb : null
       const authState = typeof req.cookies.auth_state === 'string' ? req.cookies.auth_state : null
       if (authCb) {
-        const stateQuery = authState ? `&state=${authState}` : ''
-        res.redirect(302, `${authCb}?accessToken=${userResponse.user.accessToken}${stateQuery}`)
+        const stateQuery = authState ? `${authCb.includes('?') ? '&' : '?'}state=${encodeURIComponent(authState)}` : ''
+        res.redirect(302, `${authCb}${stateQuery}`)
       } else {
         Logger.error('[Auth] No callback or already expired')
         res.redirect(`/login?error=${encodeURIComponent('No callback or already expired')}&autoLaunch=0`)
@@ -369,14 +371,16 @@ class Auth {
 
         if (!req.session[sessionKey]) {
           // Mobile clients send code_verifier and expect a status, not the web login page
-          const authMethod = typeof req.cookies.auth_method === 'string' ? req.cookies.auth_method : null
-          const isMobile = authMethod === 'openid-mobile' || !!req.query.code_verifier
+          const isMobile = !!req.query.code_verifier
           Logger.error('[Auth] /auth/openid/callback route: No session')
           if (isMobile) {
             return res.status(400).send('No session')
           }
           return res.redirect(`/login?error=${encodeURIComponent('No sign-in session')}&autoLaunch=0`)
         }
+
+        // Set by getAuthorizationUrl. Read it here because passport removes the session entry.
+        req.isMobileOpenIdLogin = !!req.session[sessionKey].mobile
 
         // If the client sends us a code_verifier, we will tell passport to use this to send this in the token request
         // The code_verifier will be validated by the oauth2 provider by comparing it to the code_challenge in the first request
