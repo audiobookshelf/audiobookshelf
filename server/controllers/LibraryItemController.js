@@ -9,6 +9,7 @@ const Database = require('../Database')
 
 const zipHelpers = require('../utils/zipHelpers')
 const { reqSupportsWebp, clampPositiveInt, isUUID } = require('../utils/index')
+const globals = require('../utils/globals')
 const { ScanResult, AudioMimeType } = require('../utils/constants')
 const { getAudioMimeTypeFromExtname, encodeUriPath } = require('../utils/fileUtils')
 const LibraryItemScanner = require('../scanner/LibraryItemScanner')
@@ -415,6 +416,11 @@ class LibraryItemController {
       if (!coverPath || !(await fs.pathExists(coverPath))) {
         return res.sendStatus(404)
       }
+      const coverExt = Path.extname(coverPath).slice(1).toLowerCase()
+      if (!globals.SupportedImageTypes.includes(coverExt)) {
+        Logger.warn(`[LibraryItemController] Raw cover for "${libraryItemId}" has unsupported extension "${coverExt}"`)
+        return res.sendStatus(400)
+      }
       // any value
       if (global.XAccel) {
         const encodedURI = encodeUriPath(global.XAccel + coverPath)
@@ -426,8 +432,8 @@ class LibraryItemController {
 
     const options = {
       format: format || (reqSupportsWebp(req) ? 'webp' : 'jpeg'),
-      height: clampPositiveInt(height ? parseInt(height) : null, 4096),
-      width: clampPositiveInt(width ? parseInt(width) : null, 4096)
+      height: clampPositiveInt(height, 4096),
+      width: clampPositiveInt(width, 4096)
     }
     return CacheManager.handleCoverCache(res, libraryItemId, options)
   }
@@ -780,6 +786,10 @@ class LibraryItemController {
       return res.sendStatus(400)
     }
 
+    if (!ensureUserCanAccessLibraryItemsForBatch(req, res, libraryItems)) {
+      return
+    }
+
     res.sendStatus(200)
 
     const reqBodyOptions = req.body.options || {}
@@ -831,10 +841,18 @@ class LibraryItemController {
       where: {
         id: req.body.libraryItemIds
       },
-      attributes: ['id', 'libraryId', 'isFile']
+      attributes: ['id', 'mediaId', 'libraryId', 'isFile', 'mediaType'],
+      include: [
+        { model: Database.bookModel, attributes: ['id', 'explicit', 'tags'] },
+        { model: Database.podcastModel, attributes: ['id', 'explicit', 'tags'] }
+      ]
     })
     if (!libraryItems?.length) {
       return res.sendStatus(400)
+    }
+
+    if (!ensureUserCanAccessLibraryItemsForBatch(req, res, libraryItems)) {
+      return
     }
 
     res.sendStatus(200)
@@ -988,6 +1006,13 @@ class LibraryItemController {
    */
   async getLibraryFile(req, res) {
     const libraryFile = req.libraryFile
+    const extname = Path.extname(libraryFile.metadata.path)
+    const audioMimeType = getAudioMimeTypeFromExtname(extname)
+
+    // Only audio and supported images are served inline so files like HTML and SVG cannot run scripts on this origin
+    if (!audioMimeType && !globals.SupportedImageTypes.includes(extname.slice(1).toLowerCase())) {
+      res.attachment(libraryFile.metadata.filename)
+    }
 
     if (global.XAccel) {
       const encodedURI = encodeUriPath(global.XAccel + libraryFile.metadata.path)
@@ -996,7 +1021,6 @@ class LibraryItemController {
     }
 
     // Express does not set the correct mimetype for m4b files so use our defined mimetypes if available
-    const audioMimeType = getAudioMimeTypeFromExtname(Path.extname(libraryFile.metadata.path))
     if (audioMimeType) {
       res.setHeader('Content-Type', audioMimeType)
     }
