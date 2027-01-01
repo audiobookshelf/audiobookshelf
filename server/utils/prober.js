@@ -80,6 +80,26 @@ function tryGrabTags(stream, ...tags) {
   return null
 }
 
+/**
+ * Grab tag value by exact key (case-insensitive), falling back to
+ * language-suffixed keys emitted by ffprobe 9+ (e.g. "comment-eng").
+ */
+function tryGrabLanguageTags(stream, ...tags) {
+  const exact = tryGrabTags(stream, ...tags)
+  if (exact) return exact
+  if (!stream.tags) return null
+  const tagKeys = Object.keys(stream.tags)
+  for (let i = 0; i < tags.length; i++) {
+    const pattern = new RegExp(`^${tags[i]}-[a-z]{3}$`, 'i')
+    const tagKey = tagKeys.find((t) => {
+      const value = stream.tags[t]
+      return pattern.test(t) && typeof value === 'string' && value.trim()
+    })
+    if (tagKey) return stream.tags[tagKey].trim()
+  }
+  return null
+}
+
 function parseMediaStreamInfo(stream, all_streams, total_bit_rate) {
   const info = {
     index: stream.index,
@@ -185,8 +205,8 @@ function parseTags(format, verbose) {
     file_tag_date: tryGrabTags(format, 'date', 'tyer', 'tye'),
     file_tag_composer: tryGrabTags(format, 'composer', 'tcom', 'tcm'),
     file_tag_publisher: tryGrabTags(format, 'publisher', 'tpub', 'tpb'),
-    file_tag_comment: tryGrabTags(format, 'comment', 'comm', 'com'),
-    file_tag_description: tryGrabTags(format, 'description', 'desc'),
+    file_tag_comment: tryGrabLanguageTags(format, 'comment', 'comm', 'com'),
+    file_tag_description: tryGrabLanguageTags(format, 'description', 'desc'),
     file_tag_genre: tryGrabTags(format, 'genre', 'tcon', 'tco'),
     file_tag_series: tryGrabTags(format, 'series', 'show', 'mvnm'),
     file_tag_seriespart: tryGrabTags(format, 'series-part', 'episode_id', 'mvin', 'part'),
@@ -340,3 +360,4 @@ function rawProbe(filepath) {
   })
 }
 module.exports.rawProbe = rawProbe
+module.exports.parseTags = parseTags
