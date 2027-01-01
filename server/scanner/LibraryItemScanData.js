@@ -281,10 +281,30 @@ class LibraryItemScanData {
   }
 
   /**
+   * Check whether a modified library file kept the same path, size, and mtimeMs
+   * (for example, when only the virtual inode or ctime/birthtime changed after a FUSE/SMB/NFS remount).
+   * @param {LibraryItem.LibraryFileObject} oldFile
+   * @param {LibraryItem.LibraryFileObject} newFile
+   * @returns {boolean}
+   */
+  static isFileContentUnchanged(oldFile, newFile) {
+    return Boolean(
+      oldFile?.metadata?.path &&
+        oldFile.metadata.path === newFile?.metadata?.path &&
+        Number.isFinite(oldFile.metadata.size) &&
+        oldFile.metadata.size > 0 &&
+        oldFile.metadata.size === newFile?.metadata?.size &&
+        Number.isFinite(oldFile.metadata.mtimeMs) &&
+        oldFile.metadata.mtimeMs > 0 &&
+        oldFile.metadata.mtimeMs === newFile?.metadata?.mtimeMs
+    )
+  }
+
+  /**
    * Update existing library file with scanned in library file data
    * @param {string} libraryItemPath
-   * @param {LibraryItem.LibraryFileObject} existingLibraryFile 
-   * @param {import('../objects/files/LibraryFile')} scannedLibraryFile 
+   * @param {LibraryItem.LibraryFileObject} existingLibraryFile
+   * @param {import('../objects/files/LibraryFile')} scannedLibraryFile
    * @param {import('./LibraryScan')} libraryScan
    * @returns {boolean} false if no changes
    */
