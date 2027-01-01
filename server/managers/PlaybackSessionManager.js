@@ -196,6 +196,7 @@ class PlaybackSessionManager {
     if (!session) {
       // New session from local
       session = new PlaybackSession(sessionJson)
+      session.updatedAt = this._parseClampedTimestamp(session.updatedAt) ?? Date.now()
       session.deviceInfo = deviceInfo
 
       if (session.mediaMetadata == null) {
@@ -231,12 +232,12 @@ class PlaybackSessionManager {
     } else {
       session.currentTime = sessionJson.currentTime
       session.timeListening = sessionJson.timeListening
-      session.updatedAt = sessionJson.updatedAt
-
-      let jsDate = new Date(sessionJson.updatedAt)
-      if (isNaN(jsDate)) {
-        jsDate = new Date()
+      const parsedLocalUpdatedAt = this._parseClampedTimestamp(sessionJson.updatedAt)
+      if (parsedLocalUpdatedAt !== null) {
+        session.updatedAt = parsedLocalUpdatedAt
       }
+
+      const jsDate = session.updatedAt ? new Date(session.updatedAt) : new Date()
       session.date = date.format(jsDate, 'YYYY-MM-DD')
       session.dayOfWeek = date.format(jsDate, 'dddd')
 
@@ -250,42 +251,24 @@ class PlaybackSessionManager {
       progressSynced: false
     }
 
-    const mediaItemId = session.episodeId || libraryItem.media.id
-    let userProgressForItem = user.getMediaProgress(mediaItemId)
-    if (userProgressForItem) {
-      if (userProgressForItem.updatedAt.valueOf() > session.updatedAt) {
-        Logger.info(`[PlaybackSessionManager] Not updating progress for "${session.displayTitle}" because it has been updated more recently (${userProgressForItem.updatedAt.valueOf()} > ${session.updatedAt}) (incoming currentTime: ${session.currentTime}) (current currentTime: ${userProgressForItem.currentTime})`)
-      } else {
-        Logger.info(`[PlaybackSessionManager] Updating progress for "${session.displayTitle}" with current time ${session.currentTime} (previously ${userProgressForItem.currentTime})`)
-        const updateResponse = await user.createUpdateMediaProgressFromPayload({
-          libraryItemId: libraryItem.id,
-          episodeId: session.episodeId,
-          ...session.mediaProgressObject,
-          markAsFinishedPercentComplete: library.librarySettings.markAsFinishedPercentComplete,
-          markAsFinishedTimeRemaining: library.librarySettings.markAsFinishedTimeRemaining
-        })
-        result.progressSynced = !!updateResponse.mediaProgress
-        if (result.progressSynced) {
-          userProgressForItem = updateResponse.mediaProgress
-        }
-      }
-    } else {
-      Logger.info(`[PlaybackSessionManager] Creating new media progress for media item "${session.displayTitle}"`)
-      const updateResponse = await user.createUpdateMediaProgressFromPayload({
+    const parsedSessionUpdatedAt = this._parseClampedTimestamp(session.updatedAt) ?? 0
+    const updateResponse = await user.createUpdateMediaProgressFromPayload(
+      {
         libraryItemId: libraryItem.id,
         episodeId: session.episodeId,
         ...session.mediaProgressObject,
         markAsFinishedPercentComplete: library.librarySettings.markAsFinishedPercentComplete,
         markAsFinishedTimeRemaining: library.librarySettings.markAsFinishedTimeRemaining
-      })
-      result.progressSynced = !!updateResponse.mediaProgress
-      if (result.progressSynced) {
-        userProgressForItem = updateResponse.mediaProgress
-      }
-    }
+      },
+      { lwwTimestamp: parsedSessionUpdatedAt }
+    )
 
-    // Update user and emit socket event
-    if (result.progressSynced) {
+    if (updateResponse.skippedStale) {
+      Logger.info(`[PlaybackSessionManager] Not updating progress for "${session.displayTitle}" because it has been updated more recently than ${parsedSessionUpdatedAt} (incoming currentTime: ${session.currentTime})`)
+    } else if (updateResponse.mediaProgress) {
+      result.progressSynced = true
+      const userProgressForItem = updateResponse.mediaProgress
+      Logger.info(`[PlaybackSessionManager] Synced progress for "${session.displayTitle}" with current time ${userProgressForItem.currentTime}`)
       SocketAuthority.clientEmitter(user.id, 'user_item_progress_updated', {
         id: userProgressForItem.id,
         sessionId: session.id,
@@ -394,7 +377,32 @@ class PlaybackSessionManager {
    * @param {*} syncData
    * @returns {Promise<boolean>}
    */
-  async syncSession(user, session, syncData) {
+  _parseClampedTimestamp(val) {
+    if (val === null || val === undefined || typeof val === 'boolean' || val === '') return null
+    const num = typeof val === 'number' ? val : typeof val === 'string' && val.trim() !== '' && !Number.isNaN(Number(val)) ? Number(val) : new Date(val).valueOf()
+    return Number.isFinite(num) && num > 0 ? Math.min(num, Date.now()) : null
+  }
+
+  _serializeSessionOp(sessionId, fn) {
+    if (!this._sessionOpLocks) {
+      this._sessionOpLocks = new Map()
+    }
+    const prev = this._sessionOpLocks.get(sessionId) || Promise.resolve()
+    const run = prev.then(fn)
+    const cleanup = run.catch(() => {}).finally(() => {
+      if (this._sessionOpLocks.get(sessionId) === cleanup) {
+        this._sessionOpLocks.delete(sessionId)
+      }
+    })
+    this._sessionOpLocks.set(sessionId, cleanup)
+    return run
+  }
+
+  async syncSession(user, session, syncData, options = {}) {
+    return this._serializeSessionOp(session.id, () => this._executeSyncSession(user, session, syncData, options))
+  }
+
+  async _executeSyncSession(user, session, syncData, options = {}) {
     // TODO: Combine libraryItem query with library query
     const libraryItem = await Database.libraryItemModel.getExpandedById(session.libraryItemId)
     if (!libraryItem) {
@@ -408,29 +416,54 @@ class PlaybackSessionManager {
       return false
     }
 
-    session.currentTime = syncData.currentTime
+    const previousProgressSyncAt = session.lastProgressSyncAt ?? session.updatedAt ?? session.startedAt ?? 0
+    const parsedExplicitUpdatedAt = this._parseClampedTimestamp(syncData.updatedAt)
+    const incomingUpdatedAt = parsedExplicitUpdatedAt ?? previousProgressSyncAt
+    const previousSessionCurrentTime = typeof session.currentTime === 'number' && Number.isFinite(session.currentTime) ? session.currentTime : 0
+    const hasExplicitCurrentTime = typeof syncData.currentTime === 'number' && Number.isFinite(syncData.currentTime) && syncData.currentTime >= 0
+    const effectiveCurrentTime = hasExplicitCurrentTime ? syncData.currentTime : session.currentTime
+    const effectiveDuration = typeof syncData.duration === 'number' && Number.isFinite(syncData.duration) && syncData.duration > 0 ? syncData.duration : session.duration || 0
+    const progressForPayload = effectiveDuration > 0 ? Math.min(1, Math.max(0, effectiveCurrentTime / effectiveDuration)) : 0
+    const isClosing = !!options?.isClosing
+    const timeListened = typeof syncData.timeListened === 'number' ? syncData.timeListened : typeof syncData.timeListened === 'string' && syncData.timeListened.trim() !== '' ? Number(syncData.timeListened) : NaN
+    const hasActiveProgress = (Number.isFinite(timeListened) && timeListened > 0) || (!isClosing && effectiveCurrentTime > previousSessionCurrentTime)
+    const allowForwardRecovery = parsedExplicitUpdatedAt === null && hasExplicitCurrentTime && hasActiveProgress
+
+    const updateResponse = await user.createUpdateMediaProgressFromPayload(
+      {
+        libraryItemId: libraryItem.id,
+        episodeId: session.episodeId,
+        // duration no longer required (v2.15.1) but used if available
+        duration: effectiveDuration,
+        currentTime: effectiveCurrentTime,
+        progress: progressForPayload,
+        markAsFinishedTimeRemaining: library.librarySettings.markAsFinishedTimeRemaining,
+        markAsFinishedPercentComplete: library.librarySettings.markAsFinishedPercentComplete
+      },
+      { lwwTimestamp: incomingUpdatedAt, audioUpdatedAt: parsedExplicitUpdatedAt, allowForwardRecovery }
+    )
+
     session.addListeningTime(syncData.timeListened)
     Logger.debug(`[PlaybackSessionManager] syncSession "${session.id}" (Device: ${session.deviceDescription}) | Total Time Listened: ${session.timeListening}`)
 
-    const updateResponse = await user.createUpdateMediaProgressFromPayload({
-      libraryItemId: libraryItem.id,
-      episodeId: session.episodeId,
-      // duration no longer required (v2.15.1) but used if available
-      duration: syncData.duration || session.duration || 0,
-      currentTime: syncData.currentTime,
-      progress: session.progress,
-      markAsFinishedTimeRemaining: library.librarySettings.markAsFinishedTimeRemaining,
-      markAsFinishedPercentComplete: library.librarySettings.markAsFinishedPercentComplete
-    })
-    if (updateResponse.mediaProgress) {
+    if (updateResponse.skippedStale) {
+      session.currentTime = effectiveCurrentTime
+      session.lastProgressSyncAt = Math.max(session.lastProgressSyncAt ?? 0, previousProgressSyncAt)
+      Logger.info(`[PlaybackSessionManager] Not updating progress for "${session.displayTitle}" in syncSession because MediaProgress was updated more recently than ${incomingUpdatedAt} (incoming currentTime: ${effectiveCurrentTime})`)
+    } else if (updateResponse.mediaProgress) {
+      session.currentTime = effectiveCurrentTime
+      const syncedAudioUpdatedAt = updateResponse.mediaProgress.extraData?.audioUpdatedAt ?? updateResponse.mediaProgress.updatedAt.valueOf()
+      session.lastProgressSyncAt = Math.max(session.lastProgressSyncAt ?? 0, previousProgressSyncAt, syncedAudioUpdatedAt)
       SocketAuthority.clientEmitter(user.id, 'user_item_progress_updated', {
         id: updateResponse.mediaProgress.id,
         sessionId: session.id,
         deviceDescription: session.deviceDescription,
         data: updateResponse.mediaProgress.getOldMediaProgress()
       })
+    } else {
+      session.lastProgressSyncAt = Math.max(session.lastProgressSyncAt ?? 0, previousProgressSyncAt)
     }
-    this.saveSession(session)
+    await this.saveSession(session)
 
     return true
   }
@@ -444,9 +477,9 @@ class PlaybackSessionManager {
    */
   async closeSession(user, session, syncData = null) {
     if (syncData) {
-      await this.syncSession(user, session, syncData)
+      await this.syncSession(user, session, syncData, { isClosing: true })
     } else {
-      await this.saveSession(session)
+      await this._serializeSessionOp(session.id, () => this.saveSession(session))
     }
     Logger.debug(`[PlaybackSessionManager] closeSession "${session.id}"`)
     SocketAuthority.adminEmitter('user_stream_update', user.toJSONForPublic(this.sessions))
