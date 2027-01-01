@@ -239,21 +239,23 @@ class Auth {
   }
 
   /**
-   * Informs the client in the right mode about a successfull login and the token
-   * (clients choise is restored from cookies).
+   * Informs the client in the right mode about a successfull openid login.
+   * Mobile logins get the tokens as JSON. Web logins are redirected to the callback URL from the auth_cb cookie,
+   * and the refresh token cookie is all the web client needs.
+   *
+   * Page scripts can set cookies, so cookies must not decide whether tokens are returned.
    *
    * @param {Request} req
    * @param {Response} res
    */
   async handleLoginSuccessBasedOnCookie(req, res) {
     // Handle token generation and get userResponse object
-    // For API based auth (e.g. mobile), we will return the refresh token in the response
-    const authMethod = typeof req.cookies.auth_method === 'string' ? req.cookies.auth_method : null
-    const isApiBased = this.isAuthMethodAPIBased(authMethod)
-    Logger.debug(`[Auth] handleLoginSuccessBasedOnCookie: isApiBased: ${isApiBased}, auth_method: ${authMethod}`)
-    const userResponse = await this.handleLoginSuccess(req, res, isApiBased)
+    // For mobile logins, we will return the refresh token in the response
+    const isMobileLogin = !!req.isMobileOpenIdLogin
+    Logger.debug(`[Auth] handleLoginSuccessBasedOnCookie: isMobileLogin: ${isMobileLogin}`)
+    const userResponse = await this.handleLoginSuccess(req, res, isMobileLogin)
 
-    if (isApiBased) {
+    if (isMobileLogin) {
       // REST request - send data
       res.json(userResponse)
     } else {
@@ -261,11 +263,11 @@ class Auth {
       const authCb = typeof req.cookies.auth_cb === 'string' ? req.cookies.auth_cb : null
       const authState = typeof req.cookies.auth_state === 'string' ? req.cookies.auth_state : null
       if (authCb) {
-        const stateQuery = authState ? `&state=${authState}` : ''
-        res.redirect(302, `${authCb}?accessToken=${userResponse.user.accessToken}${stateQuery}`)
+        const stateQuery = authState ? `${authCb.includes('?') ? '&' : '?'}state=${encodeURIComponent(authState)}` : ''
+        res.redirect(302, `${authCb}${stateQuery}`)
       } else {
         Logger.error('[Auth] No callback or already expired')
-        res.redirect(`/login?error=${encodeURIComponent('No callback or already expired')}&autoLaunch=0`)
+        this.oidcAuthStrategy.redirectToLoginError(res, 'No callback or already expired')
       }
     }
   }
@@ -318,25 +320,15 @@ class Auth {
     })
 
     // Refresh token route
+    // The refresh token must be sent in the x-refresh-token header. The cookie is not accepted, because the
+    // browser sends it by itself and the response contains tokens that page scripts should not be able to get.
     router.post('/auth/refresh', async (req, res) => {
-      const cookieToken = req.cookies.refresh_token
-      const headerToken = req.headers['x-refresh-token']
-      let refreshToken = typeof cookieToken === 'string' ? cookieToken : null
-
-      // If x-refresh-token header is present, use it instead of the cookie
-      // and return the refresh token in the response
-      let shouldReturnRefreshToken = false
-      if (typeof headerToken === 'string' && headerToken) {
-        refreshToken = headerToken
-        shouldReturnRefreshToken = true
-      }
+      const refreshToken = req.headers['x-refresh-token']
 
       if (!refreshToken) {
         Logger.error(`[Auth] Failed to refresh token. No refresh token provided`)
         return res.status(401).json({ error: 'No refresh token provided' })
       }
-
-      Logger.debug(`[Auth] refreshing token. shouldReturnRefreshToken: ${shouldReturnRefreshToken}`)
 
       const refreshResponse = await this.tokenManager.handleRefreshToken(refreshToken, req, res)
       if (refreshResponse.error) {
@@ -346,7 +338,7 @@ class Auth {
       const userResponse = await this.getUserLoginResponsePayload(refreshResponse.user)
 
       userResponse.user.accessToken = refreshResponse.accessToken
-      userResponse.user.refreshToken = shouldReturnRefreshToken ? refreshResponse.refreshToken : null
+      userResponse.user.refreshToken = refreshResponse.refreshToken
       res.json(userResponse)
     })
 
@@ -379,14 +371,16 @@ class Auth {
 
         if (!req.session[sessionKey]) {
           // Mobile clients send code_verifier and expect a status, not the web login page
-          const authMethod = typeof req.cookies.auth_method === 'string' ? req.cookies.auth_method : null
-          const isMobile = authMethod === 'openid-mobile' || !!req.query.code_verifier
+          const isMobile = !!req.query.code_verifier
           Logger.error('[Auth] /auth/openid/callback route: No session')
           if (isMobile) {
             return res.status(400).send('No session')
           }
-          return res.redirect(`/login?error=${encodeURIComponent('No sign-in session')}&autoLaunch=0`)
+          return this.oidcAuthStrategy.redirectToLoginError(res, 'No sign-in session')
         }
+
+        // Set by getAuthorizationUrl. Read it here because passport removes the session entry.
+        req.isMobileOpenIdLogin = !!req.session[sessionKey].mobile
 
         // If the client sends us a code_verifier, we will tell passport to use this to send this in the token request
         // The code_verifier will be validated by the oauth2 provider by comparing it to the code_challenge in the first request
@@ -395,7 +389,7 @@ class Auth {
           req.session[sessionKey].code_verifier = req.query.code_verifier
         }
 
-        function handleAuthError(isMobile, errorCode, errorMessage, logMessage, response) {
+        const handleAuthError = (isMobile, errorCode, errorMessage, logMessage, response) => {
           Logger.error(JSON.stringify(logMessage, null, 2))
           if (response) {
             // Depending on the error, it can also have a body
@@ -407,7 +401,7 @@ class Auth {
           if (isMobile) {
             return res.status(errorCode).send(errorMessage)
           } else {
-            return res.redirect(`/login?error=${encodeURIComponent(errorMessage)}&autoLaunch=0`)
+            return this.oidcAuthStrategy.redirectToLoginError(res, errorMessage)
           }
         }
 

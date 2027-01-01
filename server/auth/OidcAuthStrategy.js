@@ -485,6 +485,9 @@ class OidcAuthStrategy {
 
   /**
    * Handle mobile redirect for OAuth2 callback
+   *
+   * Errors redirect to the login page, so the browser never stays on a URL that contains the authorization code.
+   *
    * @param {Request} req
    * @param {Response} res
    */
@@ -496,14 +499,14 @@ class OidcAuthStrategy {
       // Check if the state provided is in our list
       if (!state || !this.openIdAuthSession.has(state)) {
         Logger.error('[OidcAuth] /auth/openid/mobile-redirect route: State parameter mismatch')
-        return res.status(400).send('State parameter mismatch')
+        return this.redirectToLoginError(res, 'State parameter mismatch')
       }
 
       let mobile_redirect_uri = this.openIdAuthSession.get(state).mobile_redirect_uri
 
       if (!mobile_redirect_uri) {
         Logger.error('[OidcAuth] No redirect URI')
-        return res.status(400).send('No redirect URI')
+        return this.redirectToLoginError(res, 'No redirect URI')
       }
 
       this.openIdAuthSession.delete(state)
@@ -513,8 +516,20 @@ class OidcAuthStrategy {
       res.redirect(redirectUri)
     } catch (error) {
       Logger.error(`[OidcAuth] Error in /auth/openid/mobile-redirect route: ${error}\n${error?.stack}`)
-      res.status(500).send('Internal Server Error')
+      this.redirectToLoginError(res, 'Internal Server Error')
     }
+  }
+
+  /**
+   * Redirect to the login page with an error message
+   * The empty fragment replaces the one in the current URL, which the browser would otherwise keep.
+   * It can contain the authorization code if the provider was asked for response_mode=fragment.
+   *
+   * @param {Response} res
+   * @param {string} message
+   */
+  redirectToLoginError(res, message) {
+    res.redirect(`${global.RouterBasePath}/login?error=${encodeURIComponent(message)}&autoLaunch=0#`)
   }
 
   /**
