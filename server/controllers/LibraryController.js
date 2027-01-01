@@ -813,6 +813,7 @@ class LibraryController {
   /**
    * GET: /api/libraries/:id/collections
    * Get all collections for library
+   * Use books=minified to get minified library items for the books in each collection
    *
    * @param {LibraryControllerRequest} req
    * @param {Response} res
@@ -835,8 +836,11 @@ class LibraryController {
       include: include.join(',')
     }
 
+    // Existing clients send minified=1 and need expanded books (e.g. media.tracks), so this is a separate param
+    const minifiedBooks = req.query.books === 'minified'
+
     // TODO: Create paginated queries
-    let collections = await Database.collectionModel.getOldCollectionsJsonExpanded(req.user, req.library.id, include)
+    let collections = await Database.collectionModel.getOldCollectionsJsonExpanded(req.user, req.library.id, include, minifiedBooks)
 
     payload.total = collections.length
 
